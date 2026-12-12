@@ -20,15 +20,24 @@ knitr::opts_chunk$set(echo=TRUE,message=FALSE,warning=TRUE,fig.width=9,fig.heigh
 library(ggplot2)
 library(sf)
 source("R/genesis.R")
+source("R/genesis_population.R")
 theme_set(theme_minimal(base_size=12))
 root <- "data/processed/genesis"
 if(file.exists(file.path(root,"PREPARING"))) stop("Genesis data preparation is in progress; finish scripts/prepare_genesis.R before rendering")
+if(file.exists(file.path(root,"POPULATION_PREPARING"))) stop("Finish scripts/prepare_genesis_population.R before rendering")
 needed <- c("tracks.csv.gz","sites.csv.gz","static_covariates.csv.gz",
-            "landcover_fractions.csv.gz","landcover_manifest.csv","input_manifest.csv","design.json")
+            "landcover_fractions.csv.gz","landcover_manifest.csv","input_manifest.csv","design.json",
+            "population_covariates.csv.gz","population_manifest.csv")
 if(!all(file.exists(file.path(root,needed)))) {
-  stop("Prepare real inputs first: Rscript scripts/prepare_genesis.R")
+  stop("Prepare inputs first: scripts/prepare_genesis.R and scripts/prepare_genesis_population.R")
 }
 config <- jsonlite::read_json(file.path(root,"design.json"),simplifyVector=TRUE)
+population_manifest <- readr::read_csv(file.path(root,"population_manifest.csv"),show_col_types=FALSE)
+for(name in c("sites.csv.gz","population_covariates.csv.gz")) {
+  path <- file.path(root,name)
+  row <- population_manifest[population_manifest$path==path,]
+  if(nrow(row)!=1 || row$md5!=unname(tools::md5sum(path))) stop("Stale population cache; rerun scripts/prepare_genesis_population.R")
+}
 stopifnot(params$radius_m %in% config$radii_m, params$bootstrap>=199,
           params$min_coverage>0, params$min_coverage<=1)
 prepared_manifest <- readr::read_csv(file.path(root,"landcover_manifest.csv"),show_col_types=FALSE)
@@ -89,6 +98,8 @@ See the [SPC explanation of damage-based F/EF ratings](https://www.spc.noaa.gov/
 tracks <- readr::read_csv(file.path(root,"tracks.csv.gz"),show_col_types=FALSE)
 sites <- readr::read_csv(file.path(root,"sites.csv.gz"),show_col_types=FALSE)
 static <- readr::read_csv(file.path(root,"static_covariates.csv.gz"),show_col_types=FALSE)
+annual_population <- readr::read_csv(file.path(root,"population_covariates.csv.gz"),
+  col_types=readr::cols(county_fips="c"),show_col_types=FALSE)
 fractions <- readr::read_csv(file.path(root,"landcover_fractions.csv.gz"),show_col_types=FALSE)
 lookup <- readr::read_csv("data/metadata/aersurface_roughness.csv",show_col_types=FALSE)
 all_tracks <- tracks
@@ -182,7 +193,7 @@ get_covariates <- function(radius,analysis_sites=sites) {
   x <- add_roughness(analysis_sites,f,lookup,params$min_coverage)
   x <- merge(x,static,by="site_id",sort=FALSE)
   if(nrow(x)!=nrow(analysis_sites)) stop("Incomplete static covariate cache")
-  x
+  use_annual_population(x,annual_population)
 }
 x <- get_covariates(params$radius_m)
 knitr::kable(data.frame(quantity=c("Neighborhood radius (m)","Sampled reference points per start",
@@ -192,11 +203,38 @@ knitr::kable(data.frame(quantity=c("Neighborhood radius (m)","Sampled reference 
 
 Elevation mean and neighborhood elevation SD come from the original 15-arc-second
 Viewfinder Panoramas DEM, evaluated over a fixed 1 km radius. These control for
-**topographic** variation separately from land-cover roughness. Interpolated GPW
-v3 **year-2000** density is a coarse, static reporting proxy. It does not account
-for all reporting differences, contemporary population, roads, visibility, or
-changes in damage indicators. Missing or invalid covariates exclude the whole
-matched set, not individual alternatives chosen selectively.
+**topographic** variation separately from land-cover roughness. The population
+control is now **annual county resident population per land km²**, using the
+tornado's calendar year and **log2(density + 1)**. Each start, end and background
+point is spatially assigned to its own county, including ends outside the domain.
+The numerator is the Census July 1 estimate, not a daily or pre-event population
+measurement. All alternatives in a matched set use the same event year.
+
+The repository's `scripts/download_county_population.R` supplies
+intercensal series for 2000–2009 and 2010–2019, then one completed postcensal
+vintage for 2020 onward. The current run uses Vintage 2025 for the 2020s. Full
+TIGER county polygons and their official land areas are used: 2010 geography for
+2000–2009, 2020 geography for 2010–2019, and 2025 geography for 2020–2024. These
+are series-level geographic approximations, not reconstructed annual boundaries.
+County FIPS, reference year, population, land area, and source URL are saved for
+every site. Unmatched counties or county-years stop preparation; they are not
+silently assigned to the nearest county. Exact shared-border matches use the
+lowest county FIPS deterministically and are flagged in the audit.
+
+Compared with the earlier GPW v3 year-2000 raster control, this changes both
+population timing and spatial resolution. County averages cannot represent
+within-county settlement patterns, roads, visibility, or damage indicators, and
+same-county alternatives have no population-density contrast. The report retains
+the old GPW fit and a county-density fit with population counts fixed at 2000 as
+sensitivities. Missing or invalid covariates exclude the whole matched set.
+
+```{r population-audit}
+population_usage <- data.frame(sites=nrow(x),counties=length(unique(x$county_fips)),
+  minimum_population_year=min(x$year),maximum_population_year=max(x$year),
+  multiple_county_matches=sum(x$county_matches>1),
+  minimum_density_km2=min(x$population_density_km2),maximum_density_km2=max(x$population_density_km2))
+knitr::kable(population_usage,digits=3)
+```
 
 # Paired endpoint comparison
 
@@ -244,8 +282,9 @@ another occasion. Whole tracks with missing or identical ends remain eligible.
 
 The response is the observed start (one case) versus its ten alternatives. Track
 strata hold shared event date, season, and broad local context fixed. The adjusted
-model includes log2 roughness, elevation mean, elevation SD, and log2(population + 1).
-All fitted models use Efron's conditional likelihood with one case per set, which
+model includes log2 roughness, elevation mean, elevation SD, and log2(county population density + 1).
+Here population means **county resident density in the event year**. All fitted
+models use Efron's conditional likelihood with one case per set, which
 agrees with the exact conditional likelihood here and permits robust sandwich
 covariance clustered by calendar day.
 
@@ -268,6 +307,10 @@ knitr::kable(results,digits=3,caption="Odds ratios per doubling of neighborhood 
 usage <- data.frame(design=c("Paired endpoints","Local background"),
                     matched_sets=c(length(unique(paired$track_id)),length(unique(genesis$track_id))),
                     days=c(length(unique(paired$event_date)),length(unique(genesis$event_date))))
+usage$same_county_sets <- vapply(list(paired,genesis),function(d)
+  sum(vapply(split(d$county_fips,d$track_id),function(z) length(unique(z))==1L,logical(1))),integer(1))
+usage$sets_with_density_contrast <- vapply(list(paired,genesis),function(d)
+  sum(vapply(split(d$log2_population,d$track_id),function(z) diff(range(z))>1e-10,logical(1))),integer(1))
 knitr::kable(usage)
 plot_results <- results
 plot_results$label <- paste(plot_results$design,tolower(plot_results$adjustment),sep=", ")
@@ -292,19 +335,41 @@ storm produces a tornado. Meteorological opportunity is unmeasured: nearby
 background locations were not necessarily traversed by the parent storm.
 Population adjustment and local matching do not establish “all else equal.”
 
+# Population-control comparison
+
+The saved GPW v3 year-2000 estimates use the same tracks, sampled locations,
+roughness, and terrain covariates. The comparison below therefore measures the
+combined change to annual county density, including its coarser spatial scale;
+it does not isolate temporal population updating. It is shown at the original
+1 km roughness-neighborhood scale for the all-rating and F/EF0–1 cohorts.
+
+```{r population-comparison, results='asis'}
+if(params$radius_m==1000 && rating_group %in% c("all","weak")) {
+  old_population <- readr::read_csv("data/metadata/genesis_population_gpw2000_baseline.csv",show_col_types=FALSE)
+  old_population <- old_population[old_population$rating_group==rating_group,]
+  cols <- c("design","adjustment","odds_ratio","lower_95","upper_95")
+  population_comparison <- rbind(
+    data.frame(population_control="GPW v3 2000 density",old_population[cols]),
+    data.frame(population_control="Annual county density",results[cols]))
+  cat(knitr::kable(population_comparison,format="html",digits=3),sep="\n")
+  readr::write_csv(population_comparison,file.path(out,"population_control_comparison.csv"))
+}
+```
+
 # Reference-annulus comparison
 
 The earlier 2–10 km estimates are preserved from commit `bc03c95`. Its sampler
 admitted 51 background points north of the intended boundary. The comparison below
 therefore includes both the annulus change and the boundary correction; it does
-not isolate a distance effect. It is shown only for all ratings at the original
-1 km exposure scale; it is not a valid baseline for a rating-filtered cohort.
+not isolate a distance effect. This historical comparison retains the GPW v3
+year-2000 population control in both rows, so it does not mix population controls.
+It is shown only for all ratings at the original 1 km exposure scale.
 
 ```{r annulus-comparison, results='asis'}
 if(params$radius_m==1000 && rating_group=="all") {
   baseline <- readr::read_csv("data/metadata/genesis_reference_2_10_baseline.csv",show_col_types=FALSE)
   old <- baseline[baseline$design=="Local background",]
-  new <- results[results$design=="Local background",]
+  new <- old_population[old_population$design=="Local background",]
   comparison <- rbind(
     data.frame(annulus="2–10 km (earlier boundary)",old[c("adjustment","odds_ratio","lower_95","upper_95")]),
     data.frame(annulus=paste0(config$inner_km,"–",config$outer_km," km (exact bounds)"),
@@ -369,6 +434,10 @@ A developed-cover adjustment adds neighborhood developed fraction as another
 reporting/damage-indicator proxy. Because developed cover also contributes to
 roughness, this changes the conditional contrast. A separate genesis fit requires
 starts at least `r config$outer_km` km from the domain boundary, so reference annuli are untruncated.
+Population sensitivities restore the earlier GPW density or hold county population
+counts at 2000, using the same matched-county land-area denominators as the annual
+model. The latter is an exploratory check of temporal updating within the county
+measure, not a reconstruction of the former gridded control.
 
 ```{r sensitivity}
 sensitivity <- list()
@@ -397,6 +466,13 @@ for(design in c("endpoints","genesis")) {
   sensitivity[[paste("Developed-cover adjustment",design)]] <- cbind(
     test="Developed-cover adjustment",design=design,sets=length(unique(dd$track_id)),
     clogit_effect(fit_genesis_clogit(dd,developed_adjustment=TRUE)))
+  for(control in c("GPW v3 2000 density","County population fixed at 2000")) {
+    alternative <- dd
+    alternative$log2_population <- if(control=="GPW v3 2000 density")
+      alternative$log2_population_gpw2000 else alternative$log2_population_county2000
+    sensitivity[[paste(control,design)]] <- cbind(test=control,design=design,
+      sets=length(unique(alternative$track_id)),clogit_effect(fit_genesis_clogit(alternative)))
+  }
 }
 start_geometry <- st_transform(st_as_sf(tracks,coords=c("slon","slat"),crs=4326),genesis_crs)
 edge_distance <- as.numeric(st_distance(start_geometry,
@@ -457,7 +533,7 @@ proves a physical effect or verifies the premise that persistence is unaffected.
 A stronger subsequent study would define available locations using radar-tracked
 parent storms, including non-tornadic storms, and test termination with detailed
 surveyed paths. Additional priorities are measured inflow direction, season-specific
-vegetation height, updated population/accessibility covariates, coordinate-jitter
+vegetation height, finer-resolution settlement/accessibility covariates, coordinate-jitter
 sensitivity, and alternative reference-distance/sampling seeds. Those checks are
 not claimed to have been completed here.
 
@@ -471,11 +547,16 @@ see [Roberts and Xue (2017)](https://doi.org/10.1175/JAS-D-16-0364.1).
 ```{r outputs}
 readr::write_csv(quality,file.path(out,"track_quality.csv"))
 readr::write_csv(rating_counts,file.path(out,"rating_counts.csv"))
+readr::write_csv(population_usage,file.path(out,"population_usage.csv"))
+readr::write_csv(usage,file.path(out,"matched_set_usage.csv"))
+readr::write_csv(population_manifest,file.path(out,"population_manifest.csv"))
 readr::write_csv(rating_effects,file.path(out,"rating_comparison.csv"))
 readr::write_csv(rating_usage,file.path(out,"rating_comparison_sets.csv"))
 readr::write_csv(data.frame(track_id=all_tracks$track_id,mag=all_tracks$mag,
   selected=all_tracks$track_id %in% tracks$track_id),file.path(out,"rating_selection.csv"))
-jsonlite::write_json(list(rating_group=rating_group,ratings=if(rating_group=="all") "all" else
+jsonlite::write_json(list(population_control="log2(event-year county population / county land km2 + 1)",
+  population_covariates_md5=unname(tools::md5sum(file.path(root,"population_covariates.csv.gz"))),
+  rating_group=rating_group,ratings=if(rating_group=="all") "all" else
   if(rating_group=="weak") 0:1 else 2:5,params=params,prepared_design_sha256=config$design_sha256),
   file.path(out,"analysis_config.json"),pretty=TRUE,auto_unbox=TRUE)
 readr::write_csv(results,file.path(out,"main_effects.csv"))

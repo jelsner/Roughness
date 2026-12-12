@@ -1,0 +1,12 @@
+path,source_url,md5
+outputs/county-population/us_county_population_1970_latest.csv,Local Census compilation; row-level source URLs retained in population_covariates.csv.gz,923b52d8f64062d81c8652df681d3001
+data/processed/genesis/sites.csv.gz,Prepared site coordinates and event years,924ec7a7499f910c335f8989854a7d3a
+data/raw/genesis/population/tl_2010_19_county10.zip,https://www2.census.gov/geo/tiger/TIGER2010/COUNTY/2010/tl_2010_19_county10.zip,f481984841abcaf29222cb9760ff1821
+data/raw/genesis/population/tl_2010_20_county10.zip,https://www2.census.gov/geo/tiger/TIGER2010/COUNTY/2010/tl_2010_20_county10.zip,5a691ee315fc4b4c42d808356ca3435f
+data/raw/genesis/population/tl_2010_29_county10.zip,https://www2.census.gov/geo/tiger/TIGER2010/COUNTY/2010/tl_2010_29_county10.zip,d075e2c9bc7b54ad163c20b283b199b6
+data/raw/genesis/population/tl_2010_31_county10.zip,https://www2.census.gov/geo/tiger/TIGER2010/COUNTY/2010/tl_2010_31_county10.zip,48633f5d5266fd489672ab7e2f1199f7
+data/raw/genesis/population/tl_2010_40_county10.zip,https://www2.census.gov/geo/tiger/TIGER2010/COUNTY/2010/tl_2010_40_county10.zip,371e16829fbfb05b6c9a1c1ce0d461ab
+data/raw/genesis/population/tl_2010_48_county10.zip,https://www2.census.gov/geo/tiger/TIGER2010/COUNTY/2010/tl_2010_48_county10.zip,4acfbf831b325d8021b5a66909eb67a3
+data/raw/genesis/population/tl_2020_us_county.zip,https://www2.census.gov/geo/tiger/TIGER2020/COUNTY/tl_2020_us_county.zip,36e1db70ebca5c7a7a8a5119c4064d23
+data/raw/genesis/population/tl_2025_us_county.zip,https://www2.census.gov/geo/tiger/TIGER2025/COUNTY/tl_2025_us_county.zip,026de3fea9492009a0ab9d2b526ea9c5
+data/processed/genesis/population_covariates.csv.gz,Derived event-year county density covariates,50cdb189d6f09c06fd7f530d18830a91

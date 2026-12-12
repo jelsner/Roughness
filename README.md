@@ -147,6 +147,8 @@ without downloading land-cover rasters. To regenerate the real inputs from sourc
 
 ```sh
 Rscript scripts/prepare_genesis.R
+Rscript scripts/download_county_population.R
+Rscript scripts/prepare_genesis_population.R
 Rscript -e 'testthat::test_dir("tests", stop_on_failure = TRUE)'
 Rscript scripts/render_genesis.R
 ```
@@ -169,8 +171,31 @@ The aerodynamic measure is an isotropic geometric-mean **land-cover roughness
 index**, based on EPA AERSURFACE Table 6-6 seasonal lookup values. Fixed calendar
 seasons, non-airport assumptions, and non-arid shrub values are approximations;
 this is not a full AERSURFACE run or an estimate of effective tornado drag.
-Elevation variability is adjusted separately. Population remains a coarse,
-static year-2000 reporting proxy. Standard errors are clustered by calendar day.
+Elevation variability is adjusted separately. The population control is
+`log2(event-year county residents / county land km² + 1)`, assigned separately to
+every start, end, and reference point. Standard errors are clustered by calendar day.
+
+`scripts/prepare_genesis_population.R` reuses the annual county CSV and downloads
+full Census TIGER county polygons/official land areas. It uses 2010 geography for
+2000–2009, 2020 geography for 2010–2019, and 2025 geography for 2020–2024. These
+are approximations to the source-series boundaries rather than annual boundary
+reconstructions. The original Great Plains sites use counties in IA, KS, MO, NE,
+OK, and TX. Unmatched sites/years stop preparation; shared-border matches are
+flagged and assigned the lowest county FIPS. The prepared population covariates,
+audit and source manifest are versioned, so both reports render offline afterward.
+
+The reports compare the updated primary models with saved GPW year-2000 results
+and include GPW and fixed-2000 county-count sensitivities. The update changes
+spatial resolution as well as population year; county averages cannot represent
+within-county settlement. `data/metadata/genesis_population_gpw2000_baseline.csv`
+preserves the former main effects for both cohorts. To update only population
+inputs and rerun both cohorts without touching roughness or sampled references:
+
+```sh
+Rscript scripts/prepare_genesis_population.R
+Rscript scripts/render_genesis.R all
+Rscript scripts/render_genesis.R weak
+```
 
 Endpoint asymmetry does not identify a genesis effect by itself, and local
 reference points are available landscape, not confirmed storm opportunities or
@@ -187,3 +212,47 @@ reference points north of 42°N, so the report flags the comparison as including
 both the distance change and this correction. Preparation marks incomplete data
 and records the sampled-design hash in the land-cover manifest to prevent
 rendering a mixture of old covariates and newly sampled reference points.
+
+## Annual county population, 1970 to the latest release
+
+[`scripts/download_county_population.R`](scripts/download_county_population.R)
+retrieves annual **July 1 resident population** for counties and county equivalents
+in the 50 states and DC. It combines official Census intercensal series for
+1970–2019 with one complete, latest available postcensal vintage for 2020 onward.
+The release page is checked on each default run; as of December 10, 2026 the
+latest county vintage is 2025. Puerto Rico and other territories are excluded.
+
+```r
+install.packages("readr") # only if needed
+```
+
+```sh
+Rscript scripts/download_county_population.R
+# Pin a vintage and choose a destination:
+Rscript scripts/download_county_population.R --vintage=2025 --output=outputs/county-population/population.csv
+```
+
+The default output is `outputs/county-population/us_county_population_1970_latest.csv`,
+with one row per county-year and columns `county_fips`, `state_fips`, `county_code`,
+`year`, `population`, `reference_date`, `estimate_series`, and `source_url`.
+Companion files record source checksums, annual counts/totals, and interpretation
+notes. Source downloads (about 280 MB) are cached in `data/raw/county-population/`;
+use `--refresh` to download them again, or `--cache=DIR` to choose a cache location.
+No Census API key is required. The file can also be sourced to call
+`retrieve_county_population(output=..., vintage=2025)` from R.
+
+FIPS fields are strings, so preserve leading zeros when reading the CSV:
+
+```r
+population <- readr::read_csv(
+  "outputs/county-population/us_county_population_1970_latest.csv",
+  col_types=readr::cols(county_fips="c", state_fips="c", county_code="c")
+)
+```
+
+County geography is retained **as published in each source series**, rather than
+harmonized to fixed boundaries. County creation/consolidation, FIPS changes,
+Connecticut's transition to planning regions, and changes in estimation methods
+can create breaks. An absent county-year is not imputed. The script validates
+demographic partitions before summing historical counts, unique county-year keys,
+nonnegative integer populations, and coverage of all states and DC in every year.

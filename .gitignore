@@ -9,3 +9,4 @@ renv/staging/
 *.part
 
 data/processed/genesis/PREPARING
+data/processed/genesis/POPULATION_PREPARING

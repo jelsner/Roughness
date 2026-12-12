@@ -129,3 +129,64 @@ audits, interaction estimates, models, and analysis parameters are saved under
 effects are unchanged to 1e-10. Tests now pass 49 assertions without warnings,
 including recovery of simulated rating differences, agreement of pooled group
 slopes with separate adjusted models, and exclusion of unknown ratings.
+
+# Annual county population download
+
+On December 10, 2026, `scripts/download_county_population.R` was run against the
+official Census downloads. Automatic release discovery selected Vintage 2025.
+The resulting CSV has 175,954 unique county-year records covering every year
+1970–2025 and all 50 states plus DC. It uses July 1 estimates throughout, with
+no interpolated or extrapolated years. County counts range from 3,141 in the
+earlier series to 3,144 in the current vintage; boundaries are not harmonized.
+
+An independent CSV check verified five-character FIPS codes, unique county-year
+keys, July 1 dates, and nonnegative integer counts. The 2010 and 2019 US sums
+agree with the Census intercensal totals table (309,378,227 and 330,226,227).
+Every 2020–2025 county sum agrees with the 51 published state/DC totals in
+Vintage 2025. Autauga County benchmarks for 1990, 1999, 2010, and 2019 also agree
+with the published tables. The script validates the mutually exclusive
+demographic partitions before summing the historical files. Source URLs, raw-file
+checksums, annual totals/counts, and interpretation notes accompany the output.
+
+# Genesis rerun with annual county density
+
+On December 12, 2026, both the all-rating and F/EF0–1 reports were rerun with
+`log2(event-year county population / county land area in km² + 1)` replacing
+GPW v3 year-2000 gridded density. All 42,252 sites matched to one county and an
+available July 1 estimate in the event year; there were no missing or ambiguous
+matches. The full sample uses 235 counties, and the weak cohort uses 231.
+Official TIGER polygons and land areas are pinned to 2010 for 2000–2009 sites,
+2020 for 2010–2019, and 2025 for 2020–2024. These are explicit series-level
+geographic approximations, not annual boundary reconstructions. Preparation
+stops if a site or county-year is unmatched, and the report checks cache hashes.
+
+| Cohort and adjusted comparison | Odds ratio | 95% interval |
+| --- | ---: | ---: |
+| All ratings: local background | 1.006 | 0.932–1.085 |
+| All ratings: paired endpoints | 0.882 | 0.757–1.028 |
+| F/EF0–1: local background | 1.021 | 0.942–1.107 |
+| F/EF0–1: paired endpoints | 0.863 | 0.730–1.020 |
+
+Matched-set counts are unchanged: 3,605/2,597 (genesis/endpoints) for all ratings
+and 3,054/2,116 for F/EF0–1. Unadjusted effects are unchanged, and restoring GPW
+in sensitivity fits recovers the earlier adjusted estimates to 1e-10. Every
+site's annual population matches the source CSV; recalculated density and log
+density agree to 1e-10 after CSV serialization. The all-rating paired sample has
+2,213 sets in one county, leaving 384 sets with a density contrast. The local
+background sample has 3,522 sets with density contrasts (83 within one county).
+County averaging thus removes much of the within-pair population variation.
+
+Holding county population counts at 2000 yields genesis odds ratios 1.006 for all
+ratings and 1.021 for weak tornadoes, nearly identical to the annual versions.
+The change from the prior GPW estimates (0.977 and 0.994) therefore primarily
+reflects changing the population measure, rather than temporal updating within
+the county measure. Neither updated primary interval excludes one. The direct
+F/EF2+ versus F/EF0–1 genesis interaction ratio is 0.992 (0.799–1.231; p=0.940).
+
+Both reports include the prior-control comparison and all original sensitivities,
+plus GPW and fixed-2000 county-count sensitivities. Tests pass 68 assertions with
+no failures or warnings, including site-specific county/year joins, land-area
+normalization, deterministic shared-border handling, and explicit failures for
+missing years/sites. The earlier cohort outputs are preserved locally under
+`outputs/genesis-gpw2000-baseline/` and `outputs/genesis-weak-gpw2000-baseline/`,
+with main effects also versioned in a baseline metadata CSV.
